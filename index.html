@@ -238,6 +238,13 @@
             cursor: pointer; user-select: none;
         }
         .layer-item.active { background: #2d2d33; border-left: 2px solid var(--accent); }
+        .history-item {
+            padding: 8px 15px; font-size: 12px;
+            border-bottom: 1px solid var(--border);
+            cursor: pointer; transition: background 0.2s;
+        }
+        .history-item:hover { background: #3f3f46; }
+        .history-item.active { background: #2d2d33; color: var(--accent); font-weight: 500; border-left: 2px solid var(--accent); }
         .layer-thumb {
             width: 30px; height: 30px;
             background: #444; margin-right: 8px;
@@ -568,6 +575,10 @@
                     <div class="control-label"><span>Saturation</span> <span id="val-saturate">100%</span></div>
                     <input type="range" data-filter="saturate" min="0" max="200" value="100">
                 </div>
+                <div class="control-group">
+                    <div class="control-label"><span>Hue Rotation</span> <span id="val-hue">0°</span></div>
+                    <input type="range" data-filter="hue" min="-180" max="180" value="0">
+                </div>
                  <div class="control-group">
                     <div class="control-label"><span>White Point</span> <span id="val-whitepoint">255</span></div>
                     <input type="range" data-filter="whitepoint" min="128" max="255" value="255">
@@ -635,6 +646,16 @@
                         <button class="btn" onclick="App.UI.applyCustomRotation()">Apply</button>
                     </div>
                 </div>
+            </div>
+        </div>
+
+        <!-- History -->
+        <div class="sidebar-section">
+            <div class="sidebar-header" onclick="toggleSection('history-content')">
+                <span>History</span> <i class="ph ph-caret-down"></i>
+            </div>
+            <div id="history-content" class="sidebar-content hidden" style="padding: 0;">
+                <div id="history-container" style="max-height: 200px; overflow-y: auto;"></div>
             </div>
         </div>
 
@@ -900,7 +921,14 @@ const App = {
                 bold: false,
                 italic: false,
                 underline: false,
-                color: "#ffffff"
+                color: "#ffffff",
+                stroke: false,
+                strokeColor: "#000000",
+                strokeWidth: 2,
+                shadow: false,
+                shadowColor: "#000000",
+                shadowBlur: 5,
+                align: "left"
             }
         }
     },
@@ -1020,7 +1048,7 @@ const App = {
             const totalHeight = lines.length * lineHeight;
 
             // Padding
-            const p = 10;
+            const p = 10 + (config.shadow ? config.shadowBlur : 0) + (config.stroke ? config.strokeWidth : 0);
             const w = Math.ceil(maxWidth + p*2);
             const h = Math.ceil(totalHeight + p*2);
 
@@ -1033,18 +1061,42 @@ const App = {
             // Draw
             const draw = (c) => {
                 c.font = fontStr;
-                c.fillStyle = config.color;
                 c.textBaseline = 'top';
+                
+                if (config.shadow) {
+                    c.shadowColor = config.shadowColor;
+                    c.shadowBlur = config.shadowBlur;
+                } else {
+                    c.shadowColor = 'transparent';
+                    c.shadowBlur = 0;
+                }
+
                 lines.forEach((line, i) => {
                     const ly = p + (i * lineHeight);
-                    c.fillText(line, p, ly);
+                    let lx = p;
+                    const lineWidth = c.measureText(line).width;
+                    
+                    if (config.align === 'center') {
+                        lx = (w - lineWidth) / 2;
+                    } else if (config.align === 'right') {
+                        lx = w - lineWidth - p;
+                    }
+                    
+                    if (config.stroke) {
+                        c.lineWidth = config.strokeWidth;
+                        c.strokeStyle = config.strokeColor;
+                        c.strokeText(line, lx, ly);
+                    }
+
+                    c.fillStyle = config.color;
+                    c.fillText(line, lx, ly);
+
                     if(config.underline) {
-                        const lineWidth = c.measureText(line).width;
                         c.beginPath();
                         c.strokeStyle = config.color;
                         c.lineWidth = Math.max(1, config.fontSize / 15);
-                        c.moveTo(p, ly + config.fontSize);
-                        c.lineTo(p + lineWidth, ly + config.fontSize);
+                        c.moveTo(lx, ly + config.fontSize);
+                        c.lineTo(lx + lineWidth, ly + config.fontSize);
                         c.stroke();
                     }
                 });
@@ -1060,7 +1112,7 @@ const App = {
 
         getDefaultFilters() {
             return { 
-                brightness: 100, contrast: 100, saturate: 100, warmth: 0, 
+                brightness: 100, contrast: 100, saturate: 100, warmth: 0, hue: 0,
                 blur: 0, sharpen: 0, vignette: 0, pixelate: 0,
                 highlights: 0, shadows: 0, whitepoint: 255, blackpoint: 0,
                 grayscale: false, invert: false
@@ -1225,7 +1277,16 @@ const App = {
 
     // --- RENDERING (COMPOSITOR) ---
     Render: {
+        _updatePending: false,
         update() {
+            if (this._updatePending) return;
+            this._updatePending = true;
+            requestAnimationFrame(() => {
+                this._doUpdate();
+                this._updatePending = false;
+            });
+        },
+        _doUpdate() {
             const project = App.getActiveProject();
             if(!project) return;
 
@@ -1363,7 +1424,7 @@ const App = {
             tempC.width = layer.canvas.width; tempC.height = layer.canvas.height;
             const tCtx = tempC.getContext('2d');
             
-            let filterString = `brightness(${f.brightness}%) contrast(${f.contrast}%) saturate(${f.saturate}%)`;
+            let filterString = `brightness(${f.brightness}%) contrast(${f.contrast}%) saturate(${f.saturate}%) hue-rotate(${f.hue || 0}deg)`;
             if(f.grayscale) filterString += ` grayscale(100%)`;
             if(f.invert) filterString += ` invert(100%)`;
             if(f.blur > 0) filterString += ` blur(${f.blur}px)`;
@@ -3057,6 +3118,7 @@ const App = {
                         let suffix = '%';
                         if(['blur','pixelate'].includes(key)) suffix = 'px';
                         if(['whitepoint','blackpoint','sharpen','highlights','shadows'].includes(key)) suffix = '';
+                        if(key === 'hue') suffix = '°';
                         label.innerText = val + suffix;
                     }
                     App.Filters.apply(key, val);
@@ -3152,6 +3214,7 @@ const App = {
                 this.updateTransform();
                 App.Render.update();
                 this.renderLayerList();
+                this.renderHistoryList();
                 this.syncControls();
             }
         },
@@ -3268,6 +3331,7 @@ const App = {
                         let suffix = '%';
                         if(['blur','pixelate'].includes(key)) suffix = 'px';
                         if(['whitepoint','blackpoint','sharpen','highlights','shadows'].includes(key)) suffix = '';
+                        if(key === 'hue') suffix = '°';
                         label.innerText = f[key] + suffix;
                     }
                 }
@@ -3507,6 +3571,32 @@ const App = {
                          <label>Color</label>
                          <input type="color" id="opt-txt-color" value="${App.State.toolSettings.text.color}">
                     </div>
+                    <div class="control-group">
+                         <label style="display:flex; gap:8px; align-items:center;">
+                             <input type="checkbox" id="opt-txt-stroke" ${App.State.toolSettings.text.stroke?'checked':''} style="width:auto;"> Stroke
+                         </label>
+                         <div style="display:flex; gap:5px; margin-top:5px;">
+                             <input type="color" id="opt-txt-strokecolor" value="${App.State.toolSettings.text.strokeColor}" style="width:40px;">
+                             <input type="range" id="opt-txt-strokewidth" min="1" max="20" value="${App.State.toolSettings.text.strokeWidth}">
+                         </div>
+                    </div>
+                    <div class="control-group">
+                         <label style="display:flex; gap:8px; align-items:center;">
+                             <input type="checkbox" id="opt-txt-shadow" ${App.State.toolSettings.text.shadow?'checked':''} style="width:auto;"> Shadow
+                         </label>
+                         <div style="display:flex; gap:5px; margin-top:5px;">
+                             <input type="color" id="opt-txt-shadowcolor" value="${App.State.toolSettings.text.shadowColor}" style="width:40px;">
+                             <input type="range" id="opt-txt-shadowblur" min="1" max="50" value="${App.State.toolSettings.text.shadowBlur}">
+                         </div>
+                    </div>
+                    <div class="control-group">
+                        <label>Align</label>
+                        <select id="opt-txt-align">
+                            <option value="left" ${App.State.toolSettings.text.align==='left'?'selected':''}>Left</option>
+                            <option value="center" ${App.State.toolSettings.text.align==='center'?'selected':''}>Center</option>
+                            <option value="right" ${App.State.toolSettings.text.align==='right'?'selected':''}>Right</option>
+                        </select>
+                    </div>
                     <div class="btn-grid">
                         <button class="btn ${App.State.toolSettings.text.bold?'active':''}" id="opt-txt-bold"><b>B</b></button>
                         <button class="btn ${App.State.toolSettings.text.italic?'active':''}" id="opt-txt-italic"><i>I</i></button>
@@ -3594,6 +3684,18 @@ const App = {
                 bind('opt-txt-font', 'fontFamily', 'change');
                 bind('opt-txt-size', 'fontSize', 'input');
                 bind('opt-txt-color', 'color', 'input');
+                bind('opt-txt-strokecolor', 'strokeColor', 'input');
+                bind('opt-txt-strokewidth', 'strokeWidth', 'input');
+                bind('opt-txt-shadowcolor', 'shadowColor', 'input');
+                bind('opt-txt-shadowblur', 'shadowBlur', 'input');
+                bind('opt-txt-align', 'align', 'change');
+
+                ['stroke', 'shadow'].forEach(prop => {
+                    document.getElementById('opt-txt-' + prop).onchange = function(e) {
+                        App.State.toolSettings.text[prop] = e.target.checked;
+                        updateText();
+                    };
+                });
 
                 ['bold', 'italic', 'underline'].forEach(prop => {
                     const id = 'opt-txt-' + (prop === 'underline' ? 'under' : prop);
@@ -3639,6 +3741,7 @@ const App = {
                 const div = document.createElement('div');
                 div.className = `layer-item ${layer.id === project.activeLayerId ? 'active' : ''}`;
                 div.onclick = () => App.Layers.setActive(layer.id);
+                // (Layer list logic continues below...)
                 
                 const thumb = document.createElement('canvas');
                 thumb.className = 'layer-thumb'; thumb.width = 30; thumb.height = 30;
@@ -3656,6 +3759,26 @@ const App = {
                 div.appendChild(thumb); div.appendChild(info); div.appendChild(ops);
                 container.appendChild(div);
             });
+        },
+
+        renderHistoryList() {
+            const project = App.getActiveProject();
+            const container = document.getElementById('history-container');
+            if(!container || !project) return;
+            container.innerHTML = '';
+
+            project.history.forEach((h, i) => {
+                const div = document.createElement('div');
+                div.className = `history-item ${i === project.historyIndex ? 'active' : ''}`;
+                div.innerHTML = `<span>${h.actionName || 'State Change'}</span>`;
+                div.onclick = () => App.History.jumpTo(i);
+                container.appendChild(div);
+            });
+            
+            setTimeout(() => {
+                const active = container.querySelector('.history-item.active');
+                if(active) active.scrollIntoView({block: "nearest"});
+            }, 10);
         },
 
         applyCustomRotation() {
@@ -3822,7 +3945,7 @@ const App = {
 
     // --- HISTORY ---
     History: {
-        push() {
+        push(actionName = "State Change") {
             const project = App.getActiveProject();
             if(!project) return;
 
@@ -3835,16 +3958,18 @@ const App = {
             }));
             
             const historyState = {
+                actionName: actionName,
                 layers: stateSnapshot,
                 width: project.width,
                 height: project.height,
                 activeLayerId: project.activeLayerId
             };
 
-            if(project.history.length > 10) project.history.shift();
+            if(project.history.length > 20) project.history.shift();
             project.history = project.history.slice(0, project.historyIndex + 1);
             project.history.push(historyState);
             project.historyIndex = project.history.length - 1;
+            App.UI.renderHistoryList();
         },
         
         restore(state) {
@@ -3901,6 +4026,7 @@ const App = {
             if(project && project.historyIndex > 0) {
                 project.historyIndex--;
                 this.restore(project.history[project.historyIndex]);
+                App.UI.renderHistoryList();
             }
         },
         redo() {
@@ -3908,7 +4034,15 @@ const App = {
             if(project && project.historyIndex < project.history.length - 1) {
                 project.historyIndex++;
                 this.restore(project.history[project.historyIndex]);
+                App.UI.renderHistoryList();
             }
+        },
+        jumpTo(index) {
+            const project = App.getActiveProject();
+            if(!project || index < 0 || index >= project.history.length) return;
+            project.historyIndex = index;
+            this.restore(project.history[index]);
+            App.UI.renderHistoryList();
         }
     }
 };
